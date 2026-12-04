@@ -59,6 +59,19 @@ function normalizeBudgets(matrix){
   }
   return result;
 }
+function mergeBudgetSources(live,previous){
+  const budgets={},fallbackMonths=[];
+  for(const month of new Set([...Object.keys(previous),...Object.keys(live)])){
+    const values={};let fallback=false;
+    for(const key of ['meta','amazon']){
+      if(validBudget(live[month]?.[key]))values[key]=live[month][key];
+      else if(validBudget(previous[month]?.[key])){values[key]=previous[month][key];fallback=true;}
+    }
+    budgets[month]=values;if(fallback)fallbackMonths.push(month);
+  }
+  return {budgets,fallbackMonths};
+}
+let budgetFallbackMonths=[];
 function updateBudgetStatus(){
   $('budgetSaveStatus').textContent=budgetState.message+(budgetState.error?' · '+budgetState.error:'');
 }
@@ -79,7 +92,7 @@ function refreshBudgets(){
     }
     try{
       const next=normalizeBudgets(await readBudgetResponse(BUDGET_FEED_URL,'csv'));
-      monthlyBudgets=next;budgetState.loaded=true;budgetState.error='';
+      const merged=mergeBudgetSources(next,monthlyBudgets);monthlyBudgets=merged.budgets;budgetFallbackMonths=merged.fallbackMonths;budgetState.loaded=true;budgetState.error='';
       budgetState.message='Budget 시트 조회 '+new Date().toLocaleTimeString('ko-KR',{timeZone:'Asia/Seoul'})+' KST';
     }catch(error){
       budgetState.error=error.name==='AbortError'?'시트 조회 시간 초과':error.message;
@@ -94,8 +107,8 @@ function budgetStats(data,month,media,targets,today){
   const scope=media==='overview'?['meta','amazon']:[media];
   const relevant=data.filter(r=>r.date.slice(0,7)===month&&r.date<=today&&scope.includes(r.media));
   const spent=relevant.reduce((total,r)=>total+r.cost,0);
-  const complete=scope.every(key=>validBudget(targets[key]));
-  const target=complete?scope.reduce((total,key)=>total+targets[key],0):null;
+  const configured=scope.filter(key=>validBudget(targets[key]));
+  const target=configured.length?configured.reduce((total,key)=>total+targets[key],0):null;
   return {spent,target,rate:target>0?spent/target:null,count:relevant.length,latest:relevant.reduce((d,r)=>r.date>d?r.date:d,''),scope};
 }
 function renderBudget(){
@@ -110,9 +123,9 @@ function renderBudget(){
   $('budgetProgress').setAttribute('aria-label',label+' 월 광고비 소진율');
   if(s.rate===null){$('budgetProgress').removeAttribute('aria-valuenow');$('budgetProgress').setAttribute('aria-valuetext',s.target===0?'목표 0원 · 소진율 계산 불가':'목표 미설정');}
   else{$('budgetProgress').setAttribute('aria-valuenow',String(Math.min(100,s.rate*100)));$('budgetProgress').setAttribute('aria-valuetext',fmt(s.rate,true));}
-  $('budgetRemaining').textContent=s.target===null?(view==='overview'?'Meta와 Amazon 목표를 모두 입력하면 합산 소진율을 표시합니다.':'Budget 시트에 이 월의 목표 광고비를 입력하세요.'):(s.spent>s.target?'목표 초과 '+fmt(s.spent-s.target)+'원':'남은 예산 '+fmt(s.target-s.spent)+'원');
+  $('budgetRemaining').textContent=s.target===null?(view==='overview'?'Budget 시트에 해당 월 목표를 입력하세요.':'Budget 시트에 이 월의 목표 광고비를 입력하세요.'):(s.spent>s.target?'목표 초과 '+fmt(s.spent-s.target)+'원':'남은 예산 '+fmt(s.target-s.spent)+'원');
   const dates=s.scope.map(media=>{const matched=rows.filter(r=>r.media===media&&r.date.slice(0,7)===month&&r.date<=today);return (media==='meta'?'Meta':'Amazon')+' '+(matched.length?latestDate(matched)+'까지':'데이터 없음');});
-  $('budgetBasis').textContent=month+' 월 전체 · '+dates.join(' / ')+' · 상단 기간·상품 필터와 별도 집계 · 공통 목표: '+budgetState.message;
+  $('budgetBasis').textContent=month+' 월 전체 · '+dates.join(' / ')+' · 상단 기간·상품 필터와 별도 집계 · 공통 목표: '+budgetState.message+(budgetFallbackMonths.includes(month)?' · 공개 응답 빈칸: 최근 확인한 목표 유지':'');
 }
 function loadBudgetForm(){
   const values=monthlyBudgets[$('budgetEditMonth').value]||{};
